@@ -21,6 +21,9 @@ const VARIABLE_CATEGORIES = [
   { key: "other_variable", label: "Прочее (перем.)" },
 ];
 
+const BTN_BACK = "⬅️ Назад";
+const BTN_NEXT = "▶️ Далее";
+
 function initWizardState(ctx) {
   if (!ctx.wizard.state.data) {
     ctx.wizard.state.data = {
@@ -85,6 +88,15 @@ async function processName(ctx) {
   }
 
   const text = ctx.message?.text?.trim();
+  if (text === BTN_BACK) {
+    ctx.wizard.selectStep(0);
+    return askName(ctx);
+  }
+  if (text === BTN_NEXT) {
+    await ctx.reply(`Оставляем: ${d.firstName} ${d.lastName}.`);
+    await askCash(ctx);
+    return ctx.wizard.next();
+  }
   if (!text) {
     await ctx.reply("Пожалуйста, введите <b>Имя Фамилию</b>:", {
       parse_mode: "HTML",
@@ -101,10 +113,21 @@ async function processName(ctx) {
   return ctx.wizard.next();
 }
 
+function reAskName(ctx) {
+  const d = ctx.wizard.state.data;
+  const full = [d.firstName, d.lastName].filter(Boolean).join(" ") || "—";
+  return ctx.reply(`✏️ <b>Имя</b>. Сейчас: ${full}\nВведите новое или нажмите "${BTN_NEXT}" чтобы оставить:`, {
+    parse_mode: "HTML",
+    ...Markup.keyboard([[BTN_NEXT], [BTN_BACK]])
+      .resize()
+      .oneTime(),
+  });
+}
+
 async function askCash(ctx) {
   await ctx.reply("💵 Введите сумму <b>наличных</b> (или 0):", {
     parse_mode: "HTML",
-    ...Markup.keyboard([["⏭ Пропустить"]])
+    ...Markup.keyboard([["⏭ Пропустить"], [BTN_BACK]])
       .resize()
       .oneTime(),
   });
@@ -116,6 +139,24 @@ async function processCash(ctx) {
   const d = ctx.wizard.state.data;
   const text = ctx.message?.text?.trim();
 
+  if (text === BTN_BACK) {
+    ctx.wizard.selectStep(1);
+    return reAskName(ctx);
+  }
+  if (text === BTN_NEXT) {
+    await ctx.reply(`Оставляем наличные: ${money(d.cash)}.`);
+    await ctx.reply(
+      "💳 Введите <b>название карты</b> (например: BofA, Chase):",
+      {
+        parse_mode: "HTML",
+        ...Markup.keyboard([["⏭ Пропустить"], [BTN_BACK]])
+          .resize()
+          .oneTime(),
+      },
+    );
+    ctx.wizard.state.sub = "debit_name";
+    return ctx.wizard.next();
+  }
   if (text === "⏭ Пропустить") {
     d.cash = 0;
   } else {
@@ -131,13 +172,26 @@ async function processCash(ctx) {
     `💵 Наличные: ${money(d.cash)}\n\n💳 Теперь добавим <b>дебетовые карты</b>.\nВведите <b>название карты</b> (например: BofA, Chase):`,
     {
       parse_mode: "HTML",
-      ...Markup.keyboard([["⏭ Пропустить"]])
+      ...Markup.keyboard([["⏭ Пропустить"], [BTN_BACK]])
         .resize()
         .oneTime(),
     },
   );
   ctx.wizard.state.sub = "debit_name";
   return ctx.wizard.next();
+}
+
+function reAskCash(ctx) {
+  const d = ctx.wizard.state.data;
+  return ctx.reply(
+    `✏️ <b>Наличные</b>. Сейчас: ${money(d.cash)}\nВведите новую сумму или нажмите "${BTN_NEXT}":`,
+    {
+      parse_mode: "HTML",
+      ...Markup.keyboard([[BTN_NEXT], [BTN_BACK]])
+        .resize()
+        .oneTime(),
+    },
+  );
 }
 
 // Step 3: Debit cards loop
@@ -148,7 +202,10 @@ async function processDebitCards(ctx) {
 
   if (ctx.callbackQuery?.data === "add_more") {
     await ctx.answerCbQuery();
-    await ctx.reply("Введите <b>название карты</b>:", { parse_mode: "HTML" });
+    await ctx.reply("Введите <b>название карты</b>:", {
+      parse_mode: "HTML",
+      ...Markup.keyboard([[BTN_BACK]]).resize().oneTime(),
+    });
     ctx.wizard.state.sub = "debit_name";
     return;
   }
@@ -159,7 +216,17 @@ async function processDebitCards(ctx) {
     return ctx.wizard.next();
   }
 
+  if (ctx.callbackQuery?.data === "back_debit") {
+    await ctx.answerCbQuery();
+    ctx.wizard.selectStep(2);
+    return reAskCash(ctx);
+  }
+
   const text = ctx.message?.text?.trim();
+  if (text === BTN_BACK) {
+    ctx.wizard.selectStep(2);
+    return reAskCash(ctx);
+  }
   if (text === "⏭ Пропустить") {
     await askCreditCard(ctx);
     return ctx.wizard.next();
@@ -187,10 +254,30 @@ async function processDebitCards(ctx) {
       Markup.inlineKeyboard([
         Markup.button.callback("➕ Добавить ещё", "add_more"),
         Markup.button.callback("▶️ Далее", "next_step"),
+        Markup.button.callback("⬅️ Назад", "back_debit"),
       ]),
     );
     return;
   }
+}
+
+function reAskDebitCards(ctx) {
+  const d = ctx.wizard.state.data;
+  const list =
+    d.debitCards.length > 0
+      ? d.debitCards.map((c) => `${c.name} (${money(c.balance)})`).join(", ")
+      : "пока нет";
+  return ctx.reply(
+    `✏️ <b>Дебетовые карты</b>. Сейчас: ${list}\nДобавить ещё или перейти дальше:`,
+    {
+      parse_mode: "HTML",
+      ...Markup.inlineKeyboard([
+        Markup.button.callback("➕ Добавить ещё", "add_more"),
+        Markup.button.callback("▶️ Далее", "next_step"),
+        Markup.button.callback("⬅️ Назад", "back_debit"),
+      ]),
+    },
+  );
 }
 
 async function askCreditCard(ctx) {
@@ -198,7 +285,7 @@ async function askCreditCard(ctx) {
     "🏦 Добавим <b>кредитные карты</b>.\nВведите <b>название карты</b>:",
     {
       parse_mode: "HTML",
-      ...Markup.keyboard([["⏭ Пропустить"]])
+      ...Markup.keyboard([["⏭ Пропустить"], [BTN_BACK]])
         .resize()
         .oneTime(),
     },
@@ -214,7 +301,10 @@ async function processCreditCards(ctx) {
 
   if (ctx.callbackQuery?.data === "add_more") {
     await ctx.answerCbQuery();
-    await ctx.reply("Введите <b>название карты</b>:", { parse_mode: "HTML" });
+    await ctx.reply("Введите <b>название карты</b>:", {
+      parse_mode: "HTML",
+      ...Markup.keyboard([[BTN_BACK]]).resize().oneTime(),
+    });
     ctx.wizard.state.sub = "credit_name";
     return;
   }
@@ -225,7 +315,17 @@ async function processCreditCards(ctx) {
     return ctx.wizard.next();
   }
 
+  if (ctx.callbackQuery?.data === "back_credit") {
+    await ctx.answerCbQuery();
+    ctx.wizard.selectStep(3);
+    return reAskDebitCards(ctx);
+  }
+
   const text = ctx.message?.text?.trim();
+  if (text === BTN_BACK) {
+    ctx.wizard.selectStep(3);
+    return reAskDebitCards(ctx);
+  }
   if (text === "⏭ Пропустить") {
     await askShortDeposit(ctx);
     return ctx.wizard.next();
@@ -272,10 +372,32 @@ async function processCreditCards(ctx) {
       Markup.inlineKeyboard([
         Markup.button.callback("➕ Добавить ещё", "add_more"),
         Markup.button.callback("▶️ Далее", "next_step"),
+        Markup.button.callback("⬅️ Назад", "back_credit"),
       ]),
     );
     return;
   }
+}
+
+function reAskCreditCards(ctx) {
+  const d = ctx.wizard.state.data;
+  const list =
+    d.creditCards.length > 0
+      ? d.creditCards
+          .map((c) => `${c.name} (${money(c.balance)} / ${money(c.creditLimit)})`)
+          .join(", ")
+      : "пока нет";
+  return ctx.reply(
+    `✏️ <b>Кредитные карты</b>. Сейчас: ${list}\nДобавить ещё или перейти дальше:`,
+    {
+      parse_mode: "HTML",
+      ...Markup.inlineKeyboard([
+        Markup.button.callback("➕ Добавить ещё", "add_more"),
+        Markup.button.callback("▶️ Далее", "next_step"),
+        Markup.button.callback("⬅️ Назад", "back_credit"),
+      ]),
+    },
+  );
 }
 
 async function askShortDeposit(ctx) {
@@ -283,7 +405,7 @@ async function askShortDeposit(ctx) {
     "📈 Добавим <b>краткосрочные вклады</b> (с которых можно снимать).\nВведите <b>название</b>:",
     {
       parse_mode: "HTML",
-      ...Markup.keyboard([["⏭ Пропустить"]])
+      ...Markup.keyboard([["⏭ Пропустить"], [BTN_BACK]])
         .resize()
         .oneTime(),
     },
@@ -299,7 +421,10 @@ async function processShortDeposits(ctx) {
 
   if (ctx.callbackQuery?.data === "add_more") {
     await ctx.answerCbQuery();
-    await ctx.reply("Введите <b>название вклада</b>:", { parse_mode: "HTML" });
+    await ctx.reply("Введите <b>название вклада</b>:", {
+      parse_mode: "HTML",
+      ...Markup.keyboard([[BTN_BACK]]).resize().oneTime(),
+    });
     ctx.wizard.state.sub = "short_name";
     return;
   }
@@ -310,7 +435,17 @@ async function processShortDeposits(ctx) {
     return ctx.wizard.next();
   }
 
+  if (ctx.callbackQuery?.data === "back_short") {
+    await ctx.answerCbQuery();
+    ctx.wizard.selectStep(4);
+    return reAskCreditCards(ctx);
+  }
+
   const text = ctx.message?.text?.trim();
+  if (text === BTN_BACK) {
+    ctx.wizard.selectStep(4);
+    return reAskCreditCards(ctx);
+  }
   if (text === "⏭ Пропустить") {
     await askLongDeposit(ctx);
     return ctx.wizard.next();
@@ -338,10 +473,30 @@ async function processShortDeposits(ctx) {
       Markup.inlineKeyboard([
         Markup.button.callback("➕ Добавить ещё", "add_more"),
         Markup.button.callback("▶️ Далее", "next_step"),
+        Markup.button.callback("⬅️ Назад", "back_short"),
       ]),
     );
     return;
   }
+}
+
+function reAskShortDeposits(ctx) {
+  const d = ctx.wizard.state.data;
+  const list =
+    d.shortDeposits.length > 0
+      ? d.shortDeposits.map((s) => `${s.name} (${money(s.balance)})`).join(", ")
+      : "пока нет";
+  return ctx.reply(
+    `✏️ <b>Краткосрочные вклады</b>. Сейчас: ${list}\nДобавить ещё или перейти дальше:`,
+    {
+      parse_mode: "HTML",
+      ...Markup.inlineKeyboard([
+        Markup.button.callback("➕ Добавить ещё", "add_more"),
+        Markup.button.callback("▶️ Далее", "next_step"),
+        Markup.button.callback("⬅️ Назад", "back_short"),
+      ]),
+    },
+  );
 }
 
 async function askLongDeposit(ctx) {
@@ -349,7 +504,7 @@ async function askLongDeposit(ctx) {
     "🔒 Добавим <b>долгосрочные вклады</b> (только пополнение).\nВведите <b>название</b>:",
     {
       parse_mode: "HTML",
-      ...Markup.keyboard([["⏭ Пропустить"]])
+      ...Markup.keyboard([["⏭ Пропустить"], [BTN_BACK]])
         .resize()
         .oneTime(),
     },
@@ -365,7 +520,10 @@ async function processLongDeposits(ctx) {
 
   if (ctx.callbackQuery?.data === "add_more") {
     await ctx.answerCbQuery();
-    await ctx.reply("Введите <b>название вклада</b>:", { parse_mode: "HTML" });
+    await ctx.reply("Введите <b>название вклада</b>:", {
+      parse_mode: "HTML",
+      ...Markup.keyboard([[BTN_BACK]]).resize().oneTime(),
+    });
     ctx.wizard.state.sub = "long_name";
     return;
   }
@@ -376,7 +534,17 @@ async function processLongDeposits(ctx) {
     return ctx.wizard.next();
   }
 
+  if (ctx.callbackQuery?.data === "back_long") {
+    await ctx.answerCbQuery();
+    ctx.wizard.selectStep(5);
+    return reAskShortDeposits(ctx);
+  }
+
   const text = ctx.message?.text?.trim();
+  if (text === BTN_BACK) {
+    ctx.wizard.selectStep(5);
+    return reAskShortDeposits(ctx);
+  }
   if (text === "⏭ Пропустить") {
     await askFixedExpenses(ctx);
     return ctx.wizard.next();
@@ -404,10 +572,30 @@ async function processLongDeposits(ctx) {
       Markup.inlineKeyboard([
         Markup.button.callback("➕ Добавить ещё", "add_more"),
         Markup.button.callback("▶️ Далее", "next_step"),
+        Markup.button.callback("⬅️ Назад", "back_long"),
       ]),
     );
     return;
   }
+}
+
+function reAskLongDeposits(ctx) {
+  const d = ctx.wizard.state.data;
+  const list =
+    d.longDeposits.length > 0
+      ? d.longDeposits.map((s) => `${s.name} (${money(s.balance)})`).join(", ")
+      : "пока нет";
+  return ctx.reply(
+    `✏️ <b>Долгосрочные вклады</b>. Сейчас: ${list}\nДобавить ещё или перейти дальше:`,
+    {
+      parse_mode: "HTML",
+      ...Markup.inlineKeyboard([
+        Markup.button.callback("➕ Добавить ещё", "add_more"),
+        Markup.button.callback("▶️ Далее", "next_step"),
+        Markup.button.callback("⬅️ Назад", "back_long"),
+      ]),
+    },
+  );
 }
 
 async function askFixedExpenses(ctx) {
@@ -417,7 +605,7 @@ async function askFixedExpenses(ctx) {
     `📋 <b>Фиксированные ежемесячные расходы</b>\n\nВведите сумму для "<b>${cat.label}</b>" (или 0):`,
     {
       parse_mode: "HTML",
-      ...Markup.keyboard([["⏭ Пропустить"]])
+      ...Markup.keyboard([["⏭ Пропустить"], [BTN_BACK]])
         .resize()
         .oneTime(),
     },
@@ -431,6 +619,14 @@ async function processFixedExpenses(ctx) {
   const d = ctx.wizard.state.data;
   const text = ctx.message?.text?.trim();
 
+  if (text === BTN_BACK) {
+    ctx.wizard.selectStep(6);
+    return reAskLongDeposits(ctx);
+  }
+  if (text === BTN_NEXT) {
+    await askVariableExpenses(ctx);
+    return ctx.wizard.next();
+  }
   if (text === "⏭ Пропустить") {
     await askVariableExpenses(ctx);
     return ctx.wizard.next();
@@ -450,6 +646,9 @@ async function processFixedExpenses(ctx) {
       const next = FIXED_CATEGORIES[nextIdx];
       await ctx.reply(`Сумма для "<b>${next.label}</b>" (или 0):`, {
         parse_mode: "HTML",
+        ...Markup.keyboard([["⏭ Пропустить"], [BTN_BACK]])
+          .resize()
+          .oneTime(),
       });
       return;
     }
@@ -459,6 +658,24 @@ async function processFixedExpenses(ctx) {
   return ctx.wizard.next();
 }
 
+function reAskFixedExpenses(ctx) {
+  const d = ctx.wizard.state.data;
+  const total = d.fixedExpenses.reduce((s, e) => s + e.amount, 0);
+  const list =
+    d.fixedExpenses.length > 0
+      ? d.fixedExpenses.map((e) => `${e.name}: ${money(e.amount)}`).join(", ")
+      : "пока нет";
+  return ctx.reply(
+    `✏️ <b>Фиксированные расходы</b>. Сейчас: ${list} (всего ${money(total)})\nНажмите "${BTN_NEXT}" чтобы оставить или "${BTN_BACK}" к долгосрочным вкладам:`,
+    {
+      parse_mode: "HTML",
+      ...Markup.keyboard([[BTN_NEXT], [BTN_BACK]])
+        .resize()
+        .oneTime(),
+    },
+  );
+}
+
 async function askVariableExpenses(ctx) {
   ctx.wizard.state.expIdx = 0;
   const cat = VARIABLE_CATEGORIES[0];
@@ -466,7 +683,7 @@ async function askVariableExpenses(ctx) {
     `📋 <b>Переменные ежемесячные расходы</b>\n\nВведите примерную сумму для "<b>${cat.label}</b>" (или 0):`,
     {
       parse_mode: "HTML",
-      ...Markup.keyboard([["⏭ Пропустить"]])
+      ...Markup.keyboard([["⏭ Пропустить"], [BTN_BACK]])
         .resize()
         .oneTime(),
     },
@@ -480,6 +697,10 @@ async function processVariableExpenses(ctx) {
   const d = ctx.wizard.state.data;
   const text = ctx.message?.text?.trim();
 
+  if (text === BTN_BACK) {
+    ctx.wizard.selectStep(7);
+    return reAskFixedExpenses(ctx);
+  }
   if (text === "⏭ Пропустить") {
     return await showSummaryAndSave(ctx);
   }
@@ -498,6 +719,9 @@ async function processVariableExpenses(ctx) {
       const next = VARIABLE_CATEGORIES[nextIdx];
       await ctx.reply(`Примерная сумма для "<b>${next.label}</b>" (или 0):`, {
         parse_mode: "HTML",
+        ...Markup.keyboard([["⏭ Пропустить"], [BTN_BACK]])
+          .resize()
+          .oneTime(),
       });
       return;
     }
