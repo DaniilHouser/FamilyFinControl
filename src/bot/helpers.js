@@ -1,3 +1,5 @@
+import { config } from "../config.js";
+
 const ACCOUNT_TYPE_LABELS = {
   cash: "💵 Наличные",
   debit_card: "💳 Дебетовая карта",
@@ -11,7 +13,16 @@ export function accountTypeLabel(type) {
 }
 
 export function money(amount) {
-  return `$${Number(amount).toFixed(2)}`;
+  return `${config.currency}${Number(amount).toFixed(2)}`;
+}
+
+export function isAdmin(telegramId) {
+  return config.adminIds.includes(telegramId);
+}
+
+export async function sendOrEdit(ctx, text, opts, edit = false) {
+  if (edit) await ctx.editMessageText(text, opts);
+  else await ctx.reply(text, opts);
 }
 
 export function formatDashboard(data) {
@@ -61,6 +72,7 @@ export function formatTransaction(t) {
 }
 
 export function parseAmount(text) {
+  if (!text) return null;
   const num = parseFloat(text.replace(",", ".").replace(/\s/g, ""));
   if (isNaN(num) || num < 0) return null;
   return Math.round(num * 100) / 100;

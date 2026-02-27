@@ -6,6 +6,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DB_PATH = path.join(__dirname, "..", "..", "data", "finance.db");
 
 let db;
+const stmtCache = new Map();
 
 export function getDb() {
   if (!db) {
@@ -16,8 +17,20 @@ export function getDb() {
   return db;
 }
 
+export function stmt(sql) {
+  if (!stmtCache.has(sql)) {
+    stmtCache.set(sql, getDb().prepare(sql));
+  }
+  return stmtCache.get(sql);
+}
+
+export function runTransaction(fn) {
+  return getDb().transaction(fn)();
+}
+
 export function closeDb() {
   if (db) {
+    stmtCache.clear();
     db.close();
     db = null;
   }

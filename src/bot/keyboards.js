@@ -1,4 +1,5 @@
 import { Markup } from "telegraf";
+import { money, isAdmin } from "./helpers.js";
 
 export const MAIN_MENU_LABELS = {
   dashboard: "📊 Dashboard",
@@ -6,47 +7,24 @@ export const MAIN_MENU_LABELS = {
   expense: "💸 Расход",
   history: "📋 История",
   settings: "⚙️ Настройки",
+  admin: "🛡 Админ-панель",
 };
 
-export function mainMenuKeyboard() {
-  return Markup.keyboard([
+export function mainMenuKeyboard(telegramId) {
+  const rows = [
     [MAIN_MENU_LABELS.dashboard],
     [MAIN_MENU_LABELS.income, MAIN_MENU_LABELS.expense],
     [MAIN_MENU_LABELS.history, MAIN_MENU_LABELS.settings],
-  ]).resize();
-}
-
-export function skipKeyboard() {
-  return Markup.keyboard([["⏭ Пропустить"]])
-    .resize()
-    .oneTime();
-}
-
-export function addMoreKeyboard() {
-  return Markup.inline_keyboard
-    ? Markup.inlineKeyboard([
-        Markup.button.callback("➕ Добавить ещё", "add_more"),
-        Markup.button.callback("▶️ Далее", "next_step"),
-      ])
-    : Markup.inlineKeyboard([
-        Markup.button.callback("➕ Добавить ещё", "add_more"),
-        Markup.button.callback("▶️ Далее", "next_step"),
-      ]);
-}
-
-export function confirmKeyboard() {
-  return Markup.inlineKeyboard([
-    Markup.button.callback("✅ Подтвердить", "confirm"),
-    Markup.button.callback("❌ Отмена", "cancel"),
-  ]);
+  ];
+  if (telegramId && isAdmin(telegramId)) {
+    rows.push([MAIN_MENU_LABELS.admin]);
+  }
+  return Markup.keyboard(rows).resize();
 }
 
 export function accountButtons(accounts) {
   const buttons = accounts.map((a) =>
-    Markup.button.callback(
-      `${a.name} ($${a.balance.toFixed(2)})`,
-      `acc_${a.id}`,
-    ),
+    Markup.button.callback(`${a.name} (${money(a.balance)})`, `acc_${a.id}`),
   );
   const rows = [];
   for (let i = 0; i < buttons.length; i += 2) {
