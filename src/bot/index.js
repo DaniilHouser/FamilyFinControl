@@ -1,34 +1,51 @@
-import { Telegraf, Scenes, session } from "telegraf";
-import { registrationWizard } from "./scenes/registration.js";
+import { Telegraf, Scenes, session, Markup } from "telegraf";
+import { registrationWizard } from "./scenes/registration/index.js";
 import { incomeScene } from "./scenes/income.js";
 import { expenseScene } from "./scenes/expense.js";
-import { userRepo } from "../db/repositories/user.js";
-import { transactionRepo } from "../db/repositories/transaction.js";
+import { settingsScene } from "./scenes/settings/index.js";
+import { adminScene } from "./scenes/admin/index.js";
 import { financeService } from "../services/finance.js";
 import { mainMenuKeyboard, MAIN_MENU_LABELS } from "./keyboards.js";
-import { formatDashboard, formatTransaction } from "./helpers.js";
-import { Markup } from "telegraf";
+import { formatDashboard, formatTransaction, isAdmin, sendOrEdit } from "./helpers.js";
+import { logger } from "../logger.js";
 
 const PAGE_SIZE = 5;
 
 export function createBot(token) {
   const bot = new Telegraf(token);
 
+  bot.catch((err, ctx) => {
+    logger.error({ err, updateType: ctx.updateType }, "Unhandled bot error");
+    ctx.reply("Произошла ошибка. Попробуйте /start").catch(() => {});
+  });
+
   const stage = new Scenes.Stage([
     registrationWizard,
     incomeScene,
     expenseScene,
+    settingsScene,
+    adminScene,
   ]);
 
   bot.use(session());
+
+  bot.use(async (ctx, next) => {
+    if (!ctx.from) return next();
+    const user = financeService.getUserByTelegramId(ctx.from.id);
+    if (user?.blocked) {
+      return ctx.reply("Ваш аккаунт заблокирован. Обратитесь к администратору.");
+    }
+    return next();
+  });
+
   bot.use(stage.middleware());
 
   bot.start(async (ctx) => {
-    const user = userRepo.findByTelegramId(ctx.from.id);
+    const user = financeService.getUserByTelegramId(ctx.from.id);
     if (user) {
       await ctx.reply(`👋 С возвращением, <b>${user.first_name}</b>!`, {
         parse_mode: "HTML",
-        ...mainMenuKeyboard(),
+        ...mainMenuKeyboard(ctx.from.id),
       });
     } else {
       await ctx.scene.enter("registration");
@@ -38,7 +55,7 @@ export function createBot(token) {
   bot.on("message", async (ctx, next) => {
     if (ctx.scene?.current) return next();
 
-    const user = userRepo.findByTelegramId(ctx.from.id);
+    const user = financeService.getUserByTelegramId(ctx.from.id);
     if (!user) {
       await ctx.scene.enter("registration");
       return;
@@ -59,15 +76,22 @@ export function createBot(token) {
       return handleHistory(ctx, user, 0);
     }
     if (text === MAIN_MENU_LABELS.settings) {
-      return handleSettings(ctx);
+      return ctx.scene.enter("settings");
+    }
+    if (text === MAIN_MENU_LABELS.admin) {
+      if (!isAdmin(ctx.from.id)) return;
+      return ctx.scene.enter("admin");
     }
 
-    await ctx.reply("Используйте меню для навигации:", mainMenuKeyboard());
+    await ctx.reply(
+      "Используйте меню для навигации:",
+      mainMenuKeyboard(ctx.from.id),
+    );
   });
 
   bot.action(/^hist_(\d+)$/, async (ctx) => {
     const offset = Number(ctx.match[1]);
-    const user = userRepo.findByTelegramId(ctx.from.id);
+    const user = financeService.getUserByTelegramId(ctx.from.id);
     if (!user) return;
     await ctx.answerCbQuery();
     await handleHistory(ctx, user, offset, true);
@@ -83,19 +107,14 @@ async function handleDashboard(ctx, user) {
 }
 
 async function handleHistory(ctx, user, offset, edit = false) {
-  const total = transactionRepo.countByFamily(user.family_id);
+  const total = financeService.countTransactions(user.family_id);
 
   if (total === 0) {
-    const msg = "📋 История пуста — пока нет транзакций.";
-    if (edit) {
-      await ctx.editMessageText(msg);
-    } else {
-      await ctx.reply(msg);
-    }
+    await sendOrEdit(ctx, "📋 История пуста — пока нет транзакций.", {}, edit);
     return;
   }
 
-  const transactions = transactionRepo.findByFamily(
+  const transactions = financeService.getHistory(
     user.family_id,
     PAGE_SIZE,
     offset,
@@ -123,16 +142,5 @@ async function handleHistory(ctx, user, offset, edit = false) {
     ...(navButtons.length ? Markup.inlineKeyboard(navButtons) : {}),
   };
 
-  if (edit) {
-    await ctx.editMessageText(text, opts);
-  } else {
-    await ctx.reply(text, opts);
-  }
-}
-
-async function handleSettings(ctx) {
-  await ctx.reply(
-    "⚙️ <b>Настройки</b>\n\nЭтот раздел будет доступен в следующих версиях.\nЗдесь можно будет:\n— Редактировать счета\n— Изменить ежемесячные расходы\n— Управлять семейным аккаунтом",
-    { parse_mode: "HTML" },
-  );
+  await sendOrEdit(ctx, text, opts, edit);
 }

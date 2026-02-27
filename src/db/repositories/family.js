@@ -1,14 +1,23 @@
-import { getDb } from "../index.js";
+import { stmt } from "../index.js";
 
 export const familyRepo = {
   create(name) {
-    const result = getDb()
-      .prepare("INSERT INTO families (name) VALUES (?)")
-      .run(name);
-    return result.lastInsertRowid;
+    return stmt("INSERT INTO families (name) VALUES (?)").run(name).lastInsertRowid;
   },
 
   findById(id) {
-    return getDb().prepare("SELECT * FROM families WHERE id = ?").get(id);
+    return stmt("SELECT * FROM families WHERE id = ?").get(id);
+  },
+
+  countAll() {
+    return stmt("SELECT COUNT(*) as count FROM families").get().count;
+  },
+
+  deleteById(id) {
+    stmt("DELETE FROM monthly_expenses WHERE family_id = ?").run(id);
+    stmt("DELETE FROM transactions WHERE family_id = ?").run(id);
+    stmt("DELETE FROM accounts WHERE family_id = ?").run(id);
+    stmt("DELETE FROM users WHERE family_id = ?").run(id);
+    stmt("DELETE FROM families WHERE id = ?").run(id);
   },
 };
